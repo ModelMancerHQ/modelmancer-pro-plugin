@@ -1,0 +1,17 @@
+{
+  "name": "modelmancer-pro",
+  "owner": {
+    "name": "ModelMancer contributors"
+  },
+  "plugins": [
+    {
+      "name": "modelmancer-pro",
+      "source": "./",
+      "description": "ModelMancer Pro: cost per project and client, savings reports, team analytics and cloud-provider reporting."
+    }
+  ],
+  "description": "ModelMancer Pro, the paid add-on to ModelMancer.",
+  "allowCrossMarketplaceDependenciesOn": [
+    "modelmancer"
+  ]
+}

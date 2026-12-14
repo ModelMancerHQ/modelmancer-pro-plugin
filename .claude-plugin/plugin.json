@@ -1,0 +1,12 @@
+{
+  "name": "modelmancer-pro",
+  "version": "0.7.7",
+  "icon": "./.claude-plugin/icon.png",
+  "description": "ModelMancer Pro: cost per project and client, savings reports, smart scheduling, a model benchmark on your own codebase, encrypted sync across machines; team analytics and cloud-provider reporting on Team and Enterprise plans.",
+  "author": {
+    "name": "ModelMancer contributors"
+  },
+  "dependencies": [
+    "modelmancer@modelmancer"
+  ]
+}
