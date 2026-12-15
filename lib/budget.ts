@@ -120,7 +120,7 @@ function steerAdvice(a, repo, steering) {
   const line = `team budget (${describeScope(steering.scope)}, this ${steering.period}): ${steering.pct}% used by ModelMancer's estimate, so picks lean one step cheaper; ${NEVER_STEERED_TEXT} and team rules unchanged`;
   return { ...a, starts, helpers, stretch, explain: [...a.explain.slice(0, 39), line.slice(0, 200)] };
 }
-const emptyAdvice = () => ({ version: 1, starts: {}, helpers: {}, escalation: {}, split: {}, predict: {}, risky: {}, cats: {}, explain: [] });
+const emptyAdvice = () => ({ version: 1, starts: {}, helpers: {}, escalation: {}, split: {}, predict: {}, risky: {}, cats: {}, explain: [], cheaper: true });
 function budgetNotice(s, names = {}) {
   const what = `Your team's budget for ${describeScope(s.scope, names)} this ${s.period} is ${s.pct}% used, by ModelMancer's own cost estimate`;
   if (s.state === "warn") return `ModelMancer Pro: ${what}. A heads-up only: nothing changes yet, and this is not a limit on your Claude plan or bill.`;

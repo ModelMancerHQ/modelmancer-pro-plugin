@@ -13,7 +13,7 @@ import { savings, savingsText } from "../lib/savings.js";
 import { mergeWeeks, teamWeeksText, validWeeks, weekRows, weeksCsv, weeksText, WEEKS } from "../lib/weeks.js";
 import { claim, due, whenToRun } from "../lib/schedule.js";
 import { keyFromCode, mergeProjects, openSnapshot, projectMap, sealSnapshot, syncCode, syncId } from "../lib/sync.js";
-import { adviceFrom, emptyPro, FORECAST_KEY, forecastLesson, learnLessons, mergePro, validPro, withCalib } from "../lib/learner.js";
+import { adviceFrom, emptyPro, FORECAST_KEY, forecastLesson, learnLessons, mergePro, validPro, withCalib, withoutUntested } from "../lib/learner.js";
 import { personalPage, personalReport } from "../lib/personal.js";
 import { OTHER_TOOL_RECEIPTS, parseProxyReceipts } from "../lib/proxyreceipts.js";
 import { advanced, mergeSent, parseSent, SENT_FILE, sendFrom, sentText } from "../lib/sentmarker.js";
@@ -21,7 +21,7 @@ import { accountCodes, buildUpload, hashId, isoWeek, isSeatChoice, planFrom, REA
 import { syncTeamRules, teamText } from "../lib/teampolicy";
 import { plainVersion, updateNotice } from "../lib/update.js";
 import { budgetCheck, budgetLines, periodStart, steerAdvice, steeringFor } from "../lib/budget";
-const VERSION = "0.7.7";
+const VERSION = "0.7.8";
 const KEYS_HEX = { k1: "d4b0df8487738d958f901cfd2db3150187e4cd5afc26ce23183f41632e051880" };
 const keys = () => Object.fromEntries(Object.entries(KEYS_HEX).map(([k, v]) => [k, hex.from(v)]));
 const fresh = () => ({
@@ -47,7 +47,7 @@ const consentVersion = (x) => typeof x === "number" && Number.isInteger(x) && x 
 function fromStored(saved) {
   const v = saved;
   if (!v?.deviceId) return null;
-  return { ...fresh(), ...v, sync: { ...fresh().sync, ...v.sync }, defaults: { ...fresh().defaults, ...v.defaults }, learner: validPro(v.learner) ? v.learner : emptyPro(), seat: isSeatChoice(v.seat) ? v.seat : void 0, showMe: typeof v.showMe === "boolean" ? v.showMe : void 0, showMeAsked: typeof v.showMeAsked === "number" ? v.showMeAsked : void 0, notActiveTold: typeof v.notActiveTold === "number" && Number.isFinite(v.notActiveTold) ? v.notActiveTold : void 0, offTold: typeof v.offTold === "number" && Number.isFinite(v.offTold) ? v.offTold : void 0, latest: plainVersion(v.latest) ? v.latest : null, updateTold: plainVersion(v.updateTold) ? v.updateTold : null, modelsTold: typeof v.modelsTold === "string" && v.modelsTold.length <= 400 ? v.modelsTold : void 0, benchConsent: consentVersion(v.benchConsent), benchAsked: consentVersion(v.benchAsked) };
+  return { ...fresh(), ...v, sync: { ...fresh().sync, ...v.sync }, defaults: { ...fresh().defaults, ...v.defaults }, learner: validPro(v.learner) ? withoutUntested(v.learner) : emptyPro(), seat: isSeatChoice(v.seat) ? v.seat : void 0, showMe: typeof v.showMe === "boolean" ? v.showMe : void 0, showMeAsked: typeof v.showMeAsked === "number" ? v.showMeAsked : void 0, notActiveTold: typeof v.notActiveTold === "number" && Number.isFinite(v.notActiveTold) ? v.notActiveTold : void 0, offTold: typeof v.offTold === "number" && Number.isFinite(v.offTold) ? v.offTold : void 0, latest: plainVersion(v.latest) ? v.latest : null, updateTold: plainVersion(v.updateTold) ? v.updateTold : null, modelsTold: typeof v.modelsTold === "string" && v.modelsTold.length <= 400 ? v.modelsTold : void 0, benchConsent: consentVersion(v.benchConsent), benchAsked: consentVersion(v.benchAsked) };
 }
 function mergeStored(base, ours, theirs) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -981,8 +981,9 @@ ${team}` : ""));
       const g = gate(c, "savings", "savings");
       if (g) return reply(g);
       const m = month(rest[0]);
-      const rs = (await allReceipts($, Date.parse(`${m}-01T00:00:00Z`))).filter((r) => new Date(r.endedAt).toISOString().startsWith(m));
-      return reply(savingsText(savings(rs), monthWords(m)));
+      const all = await allReceipts($, Date.parse(`${m}-01T00:00:00Z`) - 4 * 864e5);
+      const rs = all.filter((r) => new Date(r.endedAt).toISOString().startsWith(m));
+      return reply(savingsText(savings(rs, 0, all), monthWords(m)));
     }
     case "report": {
       const g = gate(c, "savings", "report");
