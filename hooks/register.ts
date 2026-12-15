@@ -22,7 +22,7 @@ import { accountCodes, buildUpload, hashId, isoWeek, isSeatChoice, planFrom, REA
 import { syncTeamRules, teamText } from "../lib/teampolicy";
 import { plainVersion, updateNotice } from "../lib/update.js";
 import { budgetCheck, budgetLines, periodStart, steerAdvice, steeringFor } from "../lib/budget";
-const VERSION = "0.8.0";
+const VERSION = "0.8.1";
 const KEYS_HEX = { k1: "d4b0df8487738d958f901cfd2db3150187e4cd5afc26ce23183f41632e051880" };
 const keys = () => Object.fromEntries(Object.entries(KEYS_HEX).map(([k, v]) => [k, hex.from(v)]));
 const fresh = () => ({
@@ -300,6 +300,24 @@ async function offNotice($, c, now = Date.now()) {
   await persist($, c);
   $.ui.toast(text);
 }
+async function startNotices($, c) {
+  await licenseNotices($, c, Date.now(), true).catch(() => {
+  });
+  await offNotice($, c).catch(() => {
+  });
+  const notice = updateNotice(c.stored.latest, VERSION);
+  if (notice && c.stored.updateTold !== c.stored.latest) {
+    c.stored.updateTold = c.stored.latest;
+    await persist($, c);
+    $.ui.toast(notice);
+  }
+  const { due: overdue, waiting } = due(c.stored.jobs, Date.now());
+  if (overdue.length) {
+    c.stored.jobs = waiting;
+    await persist($, c);
+    $.ui.toast(overdueText(overdue));
+  }
+}
 const NOT_ACTIVE_NOTE = `ModelMancer Pro is installed but not active yet: run /pro activate <key> with the key from your purchase email. No key yet? modelmancer.dev/pricing`;
 const FEATURE_WORDS = [
   ["learning", "learning"],
@@ -516,6 +534,18 @@ async function runBenchmark($, c, test, max, candidates = DEFAULT_CANDIDATES) {
 }
 const register = (on) => {
   const c = { server: DEFAULT_SERVER, stored: fresh(), base: fresh(), verdict: null, repo: "unknown", cwd: ".", sessionId: null, testCommand: null, platform: "unknown", peerLearners: [], peerWeeks: [], forecastCheck: null, team: { rules: null, enforced: false, refused: false, code: "" }, budget: { stored: null, scopes: [] } };
+  let attached = false;
+  let started = false;
+  on("session.attach", async ($, e, next) => {
+    const r = await next(e);
+    attached = true;
+    if (started && !c.interactive) {
+      c.interactive = true;
+      await startNotices($, c).catch(() => {
+      });
+    }
+    return r;
+  });
   on("session.start", async ($, e, next) => {
     const r = await next(e);
     try {
@@ -526,7 +556,7 @@ const register = (on) => {
       if (saved) c.stored = saved;
       c.base = JSON.parse(JSON.stringify(c.stored));
       c.sessionId = await $.session.id().catch(() => null);
-      const status = await $.mancer.status({}).catch(() => null);
+      const status = await Promise.resolve().then(() => $.mancer.status({})).catch(() => null);
       c.repo = status?.repo ?? c.cwd.split("/").slice(-1)[0] ?? "unknown";
       const root = String((await $.session.repo().catch(() => null))?.root ?? c.cwd);
       const raw = await $.fs.read(`${root}/.modelmancer.json`).catch(() => null);
@@ -543,17 +573,9 @@ const register = (on) => {
         }
       }
       await check($, c);
-      c.interactive = e.isInteractive === true;
-      await licenseNotices($, c, Date.now(), c.interactive).catch(() => {
-      });
-      await offNotice($, c).catch(() => {
-      });
-      const notice = updateNotice(c.stored.latest, VERSION);
-      if (notice && c.stored.updateTold !== c.stored.latest) {
-        c.stored.updateTold = c.stored.latest;
-        await persist($, c);
-        $.ui.toast(notice);
-      }
+      c.interactive = e.isInteractive === true || attached;
+      started = true;
+      if (c.interactive) await startNotices($, c);
       const now = Date.now();
       await refreshDefaults($, c).catch(() => {
       });
@@ -568,12 +590,6 @@ const register = (on) => {
       await teamRulesNow($, c).catch(() => {
       });
       for (const job of due(c.stored.jobs, now).waiting) await arm($, c, job);
-      const overdue = due(c.stored.jobs, now).due;
-      if (overdue.length) {
-        c.stored.jobs = due(c.stored.jobs, now).waiting;
-        await persist($, c);
-        $.ui.toast(overdueText(overdue));
-      }
       await $.command.register({ name: "pro", description: "ModelMancer Pro: your license, reports, model verdicts, scheduling, sync and team. /pro help lists every command.", argumentHint: ARGUMENT_HINT });
     } catch {
     }
@@ -1162,6 +1178,7 @@ export {
   showMeDue,
   showMeRow,
   showMeText,
+  startNotices,
   statusText,
   suggest,
   teamSync,

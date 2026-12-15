@@ -146,8 +146,11 @@ function storedBudget(v, org) {
   return { org, fetchedAt: x.fetchedAt, statuses: cleanStatuses(x.statuses), told };
 }
 async function syncBudgets($, i) {
-  const kept = storedBudget(await $.store.get(BUDGET_STORE_KEY).catch(() => void 0), i.org);
-  if (kept && !i.force && i.now - kept.fetchedAt < BUDGET_REFRESH_MS) return kept;
+  const last = storedBudget(await $.store.get(BUDGET_STORE_KEY).catch(() => void 0), i.org);
+  const current = (s) => periodKey(s.period, last.fetchedAt) === periodKey(s.period, i.now);
+  const kept = last && { ...last, statuses: last.statuses.filter(current) };
+  const rolled = !!last && !!kept && kept.statuses.length < last.statuses.length;
+  if (kept && !i.force && !rolled && i.now - kept.fetchedAt < BUDGET_REFRESH_MS) return kept;
   const usage = await usageRows(await i.receipts(), i.org, i.declared, i.now);
   const scopes = [.../* @__PURE__ */ new Set([...await scopesOf(i.repo, i.org, i.declared), ...usage.map((u) => u.scope)])].slice(0, MAX_SCOPES);
   const body = JSON.stringify({ token: i.token, device: i.device, usage, scopes });
