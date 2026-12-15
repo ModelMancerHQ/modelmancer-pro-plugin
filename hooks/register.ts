@@ -11,6 +11,7 @@ import { HELP, localDate, localTime, plural, planName, usd } from "../lib/words.
 import { clientReport, ledger, ledgerCsv } from "../lib/projects.js";
 import { savings, savingsText } from "../lib/savings.js";
 import { mergeWeeks, teamWeeksText, validWeeks, weekRows, weeksCsv, weeksText, WEEKS } from "../lib/weeks.js";
+import { handOver, KINDS_ACCEPTED } from "../lib/kinds.js";
 import { claim, due, whenToRun } from "../lib/schedule.js";
 import { keyFromCode, mergeProjects, openSnapshot, projectMap, sealSnapshot, syncCode, syncId } from "../lib/sync.js";
 import { adviceFrom, emptyPro, FORECAST_KEY, forecastLesson, learnLessons, mergePro, validPro, withCalib, withoutUntested } from "../lib/learner.js";
@@ -21,7 +22,7 @@ import { accountCodes, buildUpload, hashId, isoWeek, isSeatChoice, planFrom, REA
 import { syncTeamRules, teamText } from "../lib/teampolicy";
 import { plainVersion, updateNotice } from "../lib/update.js";
 import { budgetCheck, budgetLines, periodStart, steerAdvice, steeringFor } from "../lib/budget";
-const VERSION = "0.7.8";
+const VERSION = "0.8.0";
 const KEYS_HEX = { k1: "d4b0df8487738d958f901cfd2db3150187e4cd5afc26ce23183f41632e051880" };
 const keys = () => Object.fromEntries(Object.entries(KEYS_HEX).map(([k, v]) => [k, hex.from(v)]));
 const fresh = () => ({
@@ -190,11 +191,11 @@ async function syncPush($, c, force = false) {
 const withTimes = (c) => Object.fromEntries(Object.entries(c.stored.projects).map(([k, v]) => [k, { ...v, at: c.stored.projectsAt[k] ?? 0 }]));
 async function refreshDefaults($, c) {
   if (!has(c.verdict, "defaults")) return;
-  if (c.stored.defaults.data) await $.mancer.setDefaults({ defaults: c.stored.defaults.data }).catch(() => null);
+  if (c.stored.defaults.data) await handOver((x) => $.mancer.setDefaults({ defaults: x }), c.stored.defaults.data).catch(() => null);
   if (Date.now() - c.stored.defaults.at < 24 * HOUR) return;
-  const d = await serverJson($, c, "/v1/defaults", {});
+  const d = await serverJson($, c, "/v1/defaults", { accepts: [KINDS_ACCEPTED] });
   if (!d) return;
-  const r = d.defaults ? await $.mancer.setDefaults({ defaults: d.defaults }).catch(() => null) : null;
+  const r = d.defaults ? await handOver((x) => $.mancer.setDefaults({ defaults: x }), d.defaults).catch(() => null) : null;
   c.stored.defaults = { at: Date.now(), data: r?.accepted ? d.defaults : c.stored.defaults.data };
   await persist($, c);
 }
@@ -233,7 +234,7 @@ async function learnNow($, c) {
   c.forecastCheck = f.check;
   if (f.learn) learner = withCalib(learner, FORECAST_KEY, f.learn.shown, f.learn.actual);
   c.stored.learner = learner;
-  await $.mancer.setAdvice({ advice: steerAdvice(adviceFrom(mergePro(learner, c.peerLearners)), c.repo, steeringFor(c.budget.stored, c.budget.scopes)) }).catch(() => null);
+  await handOver((x) => $.mancer.setAdvice({ advice: x }), steerAdvice(adviceFrom(mergePro(learner, c.peerLearners)), c.repo, steeringFor(c.budget.stored, c.budget.scopes))).catch(() => null);
   await persist($, c);
 }
 async function adopt(c, t, now) {

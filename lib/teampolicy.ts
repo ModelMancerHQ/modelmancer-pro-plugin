@@ -1,4 +1,5 @@
 // ModelMancer Pro. Copyright (c) 2026 ModelMancer. All rights reserved. See LICENSE.
+import { CATEGORIES, handOver, KINDS_ACCEPTED } from "./kinds.js";
 import { MODEL } from "./globalbench.js";
 import { NEVER_CHEAPER_TEXT, NO_DOWNSHIFT } from "./floors.js";
 import { hashId } from "./teamsync.js";
@@ -6,7 +7,6 @@ import { priceFactors } from "../team/analytics.js";
 const TIERS = ["haiku", "sonnet", "opus", "fable"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const RISKS = ["risky", "critical"];
-const CATEGORIES = ["coding", "small-edit", "debugging", "review", "security", "architecture", "reasoning", "research", "writing", "read", "orchestration", "terminal", "long-context"];
 const MAKERS = ["anthropic", "openai", "google", "xai", "mistral", "deepseek", "qwen"];
 const MAKER_PREFIX = { anthropic: "claude-", openai: "gpt-", google: "gemini-", xai: "grok-", mistral: "mistral-", deepseek: "deepseek-", qwen: "qwen" };
 const SAFETY_KINDS = NO_DOWNSHIFT;
@@ -244,7 +244,7 @@ function storedRules(v, org) {
 async function fetchTeamRules($, i) {
   const kept = storedRules(await $.store.get(RULES_STORE_KEY).catch(() => void 0), i.org);
   if (kept && i.now - kept.fetchedAt < RULES_REFRESH_MS) return kept;
-  const res = await $.http.fetch(`${i.server}/v1/team/rules`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: i.token, device: i.device, accepts: ["modelFor"] }) }).catch(() => null);
+  const res = await $.http.fetch(`${i.server}/v1/team/rules`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: i.token, device: i.device, accepts: ["modelFor", KINDS_ACCEPTED] }) }).catch(() => null);
   if (!res?.ok) return kept;
   const body = await res.json().catch(() => null);
   const c = cleanPolicy(body?.rules ?? null);
@@ -268,7 +268,7 @@ async function applyTeamRules($, policy, repo) {
   const rules = policy ? engineRules(policy, repo) : null;
   let r;
   try {
-    r = await $.mancer.setTeamRules({ rules });
+    r = await handOver((x) => $.mancer.setTeamRules({ rules: x }), rules);
   } catch {
     return "unsupported";
   }
@@ -276,7 +276,7 @@ async function applyTeamRules($, policy, repo) {
   if (!rules?.modelFor) return "refused";
   const { modelFor: _, ...floors } = rules;
   try {
-    r = await $.mancer.setTeamRules({ rules: floors });
+    r = await handOver((x) => $.mancer.setTeamRules({ rules: x }), floors);
   } catch {
     return "refused";
   }
