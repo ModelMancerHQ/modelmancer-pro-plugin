@@ -22,7 +22,7 @@ import { accountCodes, buildUpload, hashId, isoWeek, isSeatChoice, planFrom, REA
 import { syncTeamRules, teamText } from "../lib/teampolicy";
 import { plainVersion, updateNotice } from "../lib/update.js";
 import { budgetCheck, budgetLines, periodStart, steerAdvice, steeringFor } from "../lib/budget";
-const VERSION = "0.9.1";
+const VERSION = "0.9.2";
 const KEYS_HEX = { k1: "d4b0df8487738d958f901cfd2db3150187e4cd5afc26ce23183f41632e051880" };
 const keys = () => Object.fromEntries(Object.entries(KEYS_HEX).map(([k, v]) => [k, hex.from(v)]));
 const fresh = () => ({

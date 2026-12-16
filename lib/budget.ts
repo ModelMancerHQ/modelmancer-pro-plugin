@@ -1,5 +1,6 @@
 // ModelMancer Pro. Copyright (c) 2026 ModelMancer. All rights reserved. See LICENSE.
 import { hashId, isoWeek } from "./teamsync.js";
+import { costOf } from "./mancer.js";
 import { NEVER_STEERED_KINDS, NEVER_STEERED_TEXT } from "./floors.js";
 import { CATEGORIES } from "./teampolicy";
 const PERIODS = ["week", "month"];
@@ -81,7 +82,7 @@ async function usageRows(receipts, org, declared, now) {
       for (const scope of s) {
         const k = `${period}|${scope}`;
         const row = sums.get(k) ?? { period, key, scope, usd: 0 };
-        row.usd += Math.max(0, r.usage.usd);
+        row.usd += Math.max(0, costOf(r));
         sums.set(k, row);
       }
     }
