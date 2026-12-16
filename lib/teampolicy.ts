@@ -244,7 +244,7 @@ function storedRules(v, org) {
 async function fetchTeamRules($, i) {
   const kept = storedRules(await $.store.get(RULES_STORE_KEY).catch(() => void 0), i.org);
   if (kept && i.now - kept.fetchedAt < RULES_REFRESH_MS) return kept;
-  const res = await $.http.fetch(`${i.server}/v1/team/rules`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: i.token, device: i.device, accepts: ["modelFor", KINDS_ACCEPTED] }) }).catch(() => null);
+  const res = await $.http.fetch(`${i.server}/v1/team/rules`, { method: "POST", headers: { "content-type": "application/json" }, timeoutMs: 5e3, body: JSON.stringify({ token: i.token, device: i.device, accepts: ["modelFor", KINDS_ACCEPTED] }) }).catch(() => null);
   if (!res?.ok) return kept;
   const body = await res.json().catch(() => null);
   const c = cleanPolicy(body?.rules ?? null);

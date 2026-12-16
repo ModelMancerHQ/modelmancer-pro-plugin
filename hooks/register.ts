@@ -1,18 +1,18 @@
 // ModelMancer Pro. Copyright (c) 2026 ModelMancer. All rights reserved. See LICENSE.
-import { argv, benchStats, brief, candidatesFrom, costFrom, DEFAULT_CANDIDATES, estimate, impactRows, pickCases, reportText, score, splitTests } from "../lib/benchmark.js";
+import { argv, benchStats, brief, candidatesFrom, costFrom, DEFAULT_CANDIDATES, estimate, impactRows, MAX_MODELS, pickCases, reportText, score, splitTests } from "../lib/benchmark.js";
 import { cloudRows, cloudText, factorsText } from "../lib/cloud.js";
 import { benchAnswer, BENCH_CONSENT_VERSION, benchReask, benchShareText, benchSharing, CODEBASE, consentGiven, globalImpactRows, MIN_CONTRIBUTORS } from "../lib/globalbench.js";
 import { communityInsights, communityOf, currentModel, proVerdict, proVerdictText } from "../lib/verdict.js";
 import { cloudCsv, cloudLines, impact } from "../team/analytics.js";
 import { hex } from "../lib/ed25519.js";
 import { checkToken, describeVerdict, DEFAULT_SERVER, serverFromEnv, FEATURES, has, isLicenseKey, lapseNotice, lapseWarning, newDeviceId, offNote, seenAfterIssue, wantsRenewal } from "../lib/license.js";
-import { activationText, NOT_A_KEY } from "../lib/activation.js";
-import { HELP, localDate, localTime, plural, planName, usd } from "../lib/words.js";
-import { clientReport, ledger, ledgerCsv } from "../lib/projects.js";
+import { activationText, deactivatedText, NOT_A_KEY, renewalText } from "../lib/activation.js";
+import { HELP, localDate, localMonth, localTime, plural, planName, usd } from "../lib/words.js";
+import { clientReport, invoiceAsk, ledger, ledgerCsv, monthFrom } from "../lib/projects.js";
 import { savings, savingsText } from "../lib/savings.js";
 import { mergeWeeks, teamWeeksText, validWeeks, weekRows, weeksCsv, weeksText, WEEKS } from "../lib/weeks.js";
 import { handOver, KINDS_ACCEPTED } from "../lib/kinds.js";
-import { claim, due, whenToRun } from "../lib/schedule.js";
+import { claim, due, MAX_JOBS, whenToRun, withoutMissed } from "../lib/schedule.js";
 import { keyFromCode, mergeProjects, openSnapshot, projectMap, sealSnapshot, syncCode, syncId } from "../lib/sync.js";
 import { adviceFrom, emptyPro, FORECAST_KEY, forecastLesson, learnLessons, mergePro, validPro, withCalib, withoutUntested } from "../lib/learner.js";
 import { personalPage, personalReport } from "../lib/personal.js";
@@ -22,7 +22,7 @@ import { accountCodes, buildUpload, hashId, isoWeek, isSeatChoice, planFrom, REA
 import { syncTeamRules, teamText } from "../lib/teampolicy";
 import { plainVersion, updateNotice } from "../lib/update.js";
 import { budgetCheck, budgetLines, periodStart, steerAdvice, steeringFor } from "../lib/budget";
-const VERSION = "0.9.0";
+const VERSION = "0.9.1";
 const KEYS_HEX = { k1: "d4b0df8487738d958f901cfd2db3150187e4cd5afc26ce23183f41632e051880" };
 const keys = () => Object.fromEntries(Object.entries(KEYS_HEX).map(([k, v]) => [k, hex.from(v)]));
 const fresh = () => ({
@@ -45,10 +45,39 @@ const fresh = () => ({
 });
 const HOUR = 36e5;
 const consentVersion = (x) => typeof x === "number" && Number.isInteger(x) && x >= 1 && x <= BENCH_CONSENT_VERSION ? x : void 0;
+async function quiet(ask) {
+  try {
+    return await ask();
+  } catch {
+    return null;
+  }
+}
+const isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+function sound(v) {
+  const out = { ...v };
+  for (const [k, x] of Object.entries(fresh()))
+    if (k in out && (typeof x === "number" ? !Number.isFinite(out[k]) : Array.isArray(x) ? !Array.isArray(out[k]) : isRecord(x) ? !isRecord(out[k]) : typeof x === "boolean" ? typeof out[k] !== "boolean" : out[k] !== null && k === "token" && typeof out[k] !== "string")) delete out[k];
+  const refs = (x) => Object.fromEntries(Object.entries(x ?? {}).filter(([, p]) => isRecord(p) && typeof p.client === "string" && typeof p.project === "string"));
+  for (const k of ["projects", "declared"]) if (k in out) out[k] = refs(out[k]);
+  if ("jobs" in out) out.jobs = out.jobs.filter((j) => isRecord(j) && typeof j.id === "string" && typeof j.text === "string" && Number.isFinite(j.runAt));
+  if (isRecord(out.benchmark)) {
+    const b = out.benchmark;
+    const runs = Array.isArray(b.runs) ? b.runs.filter((r) => isRecord(r) && isRecord(r.candidate) && typeof r.candidate.model === "string" && typeof r.candidate.effort === "string" && Number.isFinite(r.usd)) : [];
+    out.benchmark = runs.length && typeof b.repo === "string" && Number.isFinite(b.at) ? { ...b, runs } : null;
+  } else if ("benchmark" in out) out.benchmark = null;
+  if (isRecord(out.sync)) {
+    const y = out.sync;
+    const n = (x) => Number.isFinite(x) ? x : 0;
+    out.sync = { key: typeof y.key === "string" && /^[0-9a-f]{64}$/i.test(y.key) ? y.key : null, lastPush: n(y.lastPush), lastPull: n(y.lastPull), peers: n(y.peers) };
+  }
+  if ("renewFail" in out && !(isRecord(out.renewFail) && typeof out.renewFail.why === "string" && Number.isFinite(out.renewFail.at))) delete out.renewFail;
+  return out;
+}
 function fromStored(saved) {
   const v = saved;
-  if (!v?.deviceId) return null;
-  return { ...fresh(), ...v, sync: { ...fresh().sync, ...v.sync }, defaults: { ...fresh().defaults, ...v.defaults }, learner: validPro(v.learner) ? withoutUntested(v.learner) : emptyPro(), seat: isSeatChoice(v.seat) ? v.seat : void 0, showMe: typeof v.showMe === "boolean" ? v.showMe : void 0, showMeAsked: typeof v.showMeAsked === "number" ? v.showMeAsked : void 0, notActiveTold: typeof v.notActiveTold === "number" && Number.isFinite(v.notActiveTold) ? v.notActiveTold : void 0, offTold: typeof v.offTold === "number" && Number.isFinite(v.offTold) ? v.offTold : void 0, latest: plainVersion(v.latest) ? v.latest : null, updateTold: plainVersion(v.updateTold) ? v.updateTold : null, modelsTold: typeof v.modelsTold === "string" && v.modelsTold.length <= 400 ? v.modelsTold : void 0, benchConsent: consentVersion(v.benchConsent), benchAsked: consentVersion(v.benchAsked) };
+  if (typeof v?.deviceId !== "string" || !v.deviceId) return null;
+  const s = sound(v);
+  return { ...fresh(), ...s, sync: { ...fresh().sync, ...s.sync }, defaults: { ...fresh().defaults, ...v.defaults }, learner: validPro(v.learner) ? withoutUntested(v.learner) : emptyPro(), seat: isSeatChoice(v.seat) ? v.seat : void 0, showMe: typeof v.showMe === "boolean" ? v.showMe : void 0, showMeAsked: typeof v.showMeAsked === "number" ? v.showMeAsked : void 0, notActiveTold: typeof v.notActiveTold === "number" && Number.isFinite(v.notActiveTold) ? v.notActiveTold : void 0, offTold: typeof v.offTold === "number" && Number.isFinite(v.offTold) ? v.offTold : void 0, latest: plainVersion(v.latest) ? v.latest : null, updateTold: plainVersion(v.updateTold) ? v.updateTold : null, modelsTold: typeof v.modelsTold === "string" && v.modelsTold.length <= 400 ? v.modelsTold : void 0, benchConsent: consentVersion(v.benchConsent), benchAsked: consentVersion(v.benchAsked) };
 }
 function mergeStored(base, ours, theirs) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -111,7 +140,7 @@ async function dropTeam($, c) {
   c.stored.token = null;
   c.verdict = null;
   c.stored.removed = Date.now();
-  await $.mancer.setTeamRules({ rules: null }).catch(() => null);
+  await quiet(() => $.mancer.setTeamRules({ rules: null }));
   await persist($, c);
   $.ui.toast("An admin removed you from your team, so ModelMancer Pro is off on this computer. The free ModelMancer keeps working. Think it's a mistake? Ask your team admin.");
 }
@@ -166,7 +195,7 @@ async function syncPull($, c, force = false) {
     const s = await openSnapshot(key, b.blob);
     if (s && s.device !== c.stored.deviceId) peers.push(s);
   }
-  await $.mancer.setPeers({ learned: peers.map((p) => p.learned) }).catch(() => null);
+  await quiet(() => $.mancer.setPeers({ learned: peers.map((p) => p.learned) }));
   c.peerLearners = peers.map((p) => p.learner).filter(validPro);
   c.peerWeeks = peers.map((p) => p.weeks).filter(validWeeks);
   const merged = mergeProjects(withTimes(c), peers);
@@ -179,7 +208,7 @@ async function syncPull($, c, force = false) {
 async function syncPush($, c, force = false) {
   const key = syncKey(c);
   if (!key || !has(c.verdict, "sync") || !force && Date.now() - c.stored.sync.lastPush < 6 * HOUR) return false;
-  const learned = await $.mancer.learned({}).catch(() => null);
+  const learned = await quiet(() => $.mancer.learned({}));
   const now = Date.now();
   const weeks = weekRows(await allReceipts($, now - WEEKS * 7 * 864e5), now);
   const blob = await sealSnapshot(key, { v: 1, device: c.stored.deviceId, at: now, learned, learner: has(c.verdict, "learning") ? c.stored.learner : void 0, projects: withTimes(c), weeks });
@@ -215,21 +244,21 @@ async function maybeAskBench($, c) {
 const BENCH_REASK = "the wording of benchmark sharing changed, so nothing is sent until you say yes again. /pro benchmark share shows the full wording; /pro benchmark share on says yes, off says no.";
 async function learnNow($, c) {
   if (!has(c.verdict, "learning")) {
-    await $.mancer.setAdvice({ advice: null }).catch(() => null);
+    await quiet(() => $.mancer.setAdvice({ advice: null }));
     return;
   }
-  const status = await $.mancer.status({}).catch(() => null);
+  const status = await quiet(() => $.mancer.status({}));
   if (!status) return;
   const was = c.stored.learner.generation;
   if (was && typeof status.generation === "string" && status.generation !== was && c.stored.modelsTold !== status.generation) {
     c.stored.modelsTold = status.generation;
-    $.ui.toast("ModelMancer Pro: the models changed. /pro verdict <new model> says which kinds of work to move to it, from your benchmark, pooled benchmarks and your own tasks; /pro benchmark models=<current>,<new> runs yours.");
+    $.ui.toast("ModelMancer Pro: there are new models. /pro verdict <new model> says which kinds of work to move to it.");
   }
   if (typeof status.forgotAt === "number" && status.forgotAt > c.stored.learner.forgotSeen) c.stored.learner = { ...emptyPro(status.generation), forgotSeen: status.forgotAt };
-  const lessons = await $.mancer.lessons({ since: c.stored.learner.learnedUntil }).catch(() => null) ?? [];
+  const lessons = await quiet(() => $.mancer.lessons({ since: c.stored.learner.learnedUntil })) ?? [];
   const now = Date.now();
   let learner = learnLessons(c.stored.learner, lessons, now);
-  const lim = await $.mancer.limits({}).catch(() => null);
+  const lim = await quiet(() => $.mancer.limits({}));
   const f = forecastLesson(c.forecastCheck, lim?.weekly ?? null, learner.predict[FORECAST_KEY], now);
   c.forecastCheck = f.check;
   if (f.learn) learner = withCalib(learner, FORECAST_KEY, f.learn.shown, f.learn.actual);
@@ -259,63 +288,94 @@ async function check($, c) {
     } else if (c.stored.token) c.stored.renewFail = { at: now, why: c.failure?.reached ? c.failure.error ?? `the server answered ${c.failure.status ?? "without a token"}` : "could not reach the license server" };
   }
   if (c.verdict?.ok) c.stored.lapseTold = void 0;
+  if (!c.stored.renewFail) c.stored.refusedTold = void 0;
   await persist($, c);
 }
+function refusedRenewal(c) {
+  const v = c.verdict;
+  if (!v || !c.stored.renewFail || (v.ok ? !v.needsRenewal : v.reason !== "expired")) return null;
+  const t = renewalText(c.stored.renewFail.why);
+  return t.waits ? null : t;
+}
+async function withdraw($, c) {
+  await quiet(() => $.mancer.setTeamRules({ rules: null }));
+  await quiet(() => $.mancer.setAdvice({ advice: null }));
+  c.team = { rules: null, enforced: false, refused: false, code: c.team.code };
+}
+async function recheck($, c, now = Date.now()) {
+  if (!c.stored.token || !c.verdict?.ok || now < Math.min(c.verdict.payload.renew, c.verdict.payload.exp) || now - (c.checkedAt ?? 0) < HOUR) return;
+  c.checkedAt = now;
+  await check($, c);
+  if (!c.verdict?.ok) await withdraw($, c);
+  if (c.interactive) await licenseNotices($, c, now);
+}
 async function licenseNotices($, c, now = Date.now(), interactive = false) {
+  let told = false;
   const w = lapseWarning(c.verdict, now);
   if (w && c.stored.lapseWarned !== w.key) {
     c.stored.lapseWarned = w.key;
     await persist($, c);
+    told = true;
     $.ui.toast(w.text);
   }
-  const lapsed = c.stored.token ? lapseNotice(c.verdict) : null;
+  const refused = refusedRenewal(c);
+  if (refused && c.verdict?.ok && c.stored.refusedTold !== c.stored.renewFail.why) {
+    c.stored.refusedTold = c.stored.renewFail.why;
+    await persist($, c);
+    if (!told) $.ui.toast(`ModelMancer Pro will stop: ${refused.why}. /pro status shows until when and what to do.`);
+    told = true;
+  }
+  const lapsed = c.stored.token ? lapseNotice(c.verdict, void 0, refused) : null;
   const reason = c.verdict && !c.verdict.ok ? c.verdict.reason : null;
   if (lapsed && reason && c.stored.lapseTold !== reason) {
     c.stored.lapseTold = reason;
     await persist($, c);
+    told = true;
     $.ui.toast(lapsed);
   }
   if (interactive && !c.stored.token && !c.stored.removed && c.stored.notActiveTold === void 0) {
     c.stored.notActiveTold = now;
     await persist($, c);
+    told = true;
     $.ui.toast(NOT_ACTIVE_NOTE);
   }
+  return told;
 }
 async function offNotice($, c, now = Date.now()) {
-  const status = await Promise.resolve().then(() => $.mancer.status({})).catch(() => null);
-  if (!status) return;
+  const status = await quiet(() => $.mancer.status({}));
+  if (!status) return false;
   if (status.mode !== "off") {
     if (c.stored.offTold !== void 0) {
       c.stored.offTold = void 0;
       await persist($, c);
     }
-    return;
+    return false;
   }
-  if (!c.interactive || c.stored.offTold !== void 0) return;
+  if (!c.interactive || c.stored.offTold !== void 0) return false;
   const team = Boolean(has(c.verdict, "team") && c.verdict?.ok && c.verdict.payload.org && c.server);
   const sync = Boolean(has(c.verdict, "sync") && c.stored.sync.key);
   const text = offNote(team, sync, { syncOff: "/pro sync off", deactivate: "/pro deactivate" });
-  if (!text) return;
+  if (!text) return false;
   c.stored.offTold = now;
   await persist($, c);
   $.ui.toast(text);
+  return true;
 }
 async function startNotices($, c) {
-  await licenseNotices($, c, Date.now(), true).catch(() => {
-  });
-  await offNotice($, c).catch(() => {
-  });
+  if (await licenseNotices($, c, Date.now(), true).catch(() => false)) return;
+  const { due: overdue } = due(c.stored.jobs, Date.now());
+  if (overdue.length) {
+    c.stored.jobs = c.stored.jobs.map((j) => overdue.some((x) => x.id === j.id) ? { ...j, missed: true } : j);
+    await persist($, c);
+    $.ui.toast(overdueText(overdue));
+    return;
+  }
+  if (await offNotice($, c).catch(() => false)) return;
   const notice = updateNotice(c.stored.latest, VERSION);
   if (notice && c.stored.updateTold !== c.stored.latest) {
     c.stored.updateTold = c.stored.latest;
     await persist($, c);
     $.ui.toast(notice);
-  }
-  const { due: overdue, waiting } = due(c.stored.jobs, Date.now());
-  if (overdue.length) {
-    c.stored.jobs = waiting;
-    await persist($, c);
-    $.ui.toast(overdueText(overdue));
   }
 }
 const NOT_ACTIVE_NOTE = `ModelMancer Pro is installed but not active yet: run /pro activate <key> with the key from your purchase email. No key yet? modelmancer.dev/pricing`;
@@ -356,14 +416,14 @@ async function arm($, c, job) {
   );
 }
 async function samplePeak($, c, now) {
-  const lim = await $.mancer.limits({}).catch(() => null);
+  const lim = await quiet(() => $.mancer.limits({}));
   const weekly = lim?.last?.weekly;
   if (typeof weekly !== "number" || !Number.isFinite(weekly)) return;
   const w = isoWeek(now);
   c.stored.peaks = Object.fromEntries(Object.entries({ ...c.stored.peaks, [w]: Math.max(c.stored.peaks[w] ?? 0, weekly) }).sort(([x], [y]) => x.localeCompare(y)).slice(-12));
 }
 async function allReceipts($, since, marks) {
-  const own = await $.mancer.receipts(since ? { since } : {}).catch(() => null) ?? [];
+  const own = await quiet(() => $.mancer.receipts(since ? { since } : {})) ?? [];
   const dir = await modelmancerDir($);
   if (!dir) return own;
   const other = [];
@@ -382,7 +442,7 @@ async function allReceipts($, since, marks) {
 async function modelmancerDir($) {
   const set = await $.env.get("MODELMANCER_HOME").catch(() => void 0);
   if (set) return set;
-  const home = await $.env.get("HOME").catch(() => void 0);
+  const home = await $.env.get("HOME").catch(() => void 0) ?? await $.env.get("USERPROFILE").catch(() => void 0);
   return home ? `${home}/.modelmancer` : void 0;
 }
 async function readSent($) {
@@ -444,7 +504,7 @@ async function teamSync($, c, now) {
   const plan = await loginPlan($);
   const seat = await seatNow($, c);
   const back = c.stored.lastUpload ? c.stored.lastUpload - LATER_WRONG_DAYS * 864e5 : 0;
-  const lessons = await $.mancer.lessons({ since: back }).catch(() => null) ?? [];
+  const lessons = await quiet(() => $.mancer.lessons({ since: back })) ?? [];
   const marker = await readSent($);
   const marks = { after: marker, sent: /* @__PURE__ */ new Map() };
   const upload = await buildUpload(await allReceipts($, back, marks), c.stored.peaks, member, seat, org, c.stored.lastUpload, c.stored.declared, bench, plan.extraUsage, { lessons, person: showMe(c), personHash });
@@ -459,7 +519,7 @@ async function teamSync($, c, now) {
 }
 const BENCH_BUDGET_USD = 3;
 function benchmarkDoneText(runs, skipped) {
-  if (!runs.length) return `ModelMancer Pro: the benchmark found nothing to run: ${skipped ? `all ${plural(skipped, "past commit")} it tried had no tests able to judge the work (the tests must fail before the commit and pass after it)` : "no past commit could be tried"}. Nothing was spent.`;
+  if (!runs.length) return `ModelMancer Pro: the benchmark found nothing to run: ${skipped ? `no test could judge the ${plural(skipped, "past commit")} it tried (it must fail before the commit and pass after)` : "no past commit could be tried"}. Nothing was spent.`;
   if (runs.every((r) => r.error)) return `ModelMancer Pro: the benchmark ended, but all ${plural(runs.length, "run")} failed to run (first error: ${runs[0].error.slice(0, 120)}). Check that claude runs in a terminal here, then try again. ${HELP}`;
   const failed = runs.filter((r) => r.error).length;
   return `ModelMancer Pro: the benchmark finished${failed ? ` (${plural(failed, "run")} of ${runs.length} could not run)` : ""}. /pro benchmark report shows the results.`;
@@ -497,7 +557,7 @@ async function runBenchmark($, c, test, max, candidates = DEFAULT_CANDIDATES) {
       skipped++;
       continue;
     }
-    const category = (await $.mancer.classify({ text: cs.subject }).catch(() => null))?.category;
+    const category = (await quiet(() => $.mancer.classify({ text: cs.subject })))?.category;
     for (const cand of candidates) {
       const started = Date.now();
       const dir2 = await worktree($, c, base, `${cs.commit.slice(0, 8)}-${cand.model.split("-")[1]}-${cand.effort}`, cs.parent);
@@ -520,7 +580,7 @@ async function runBenchmark($, c, test, max, candidates = DEFAULT_CANDIDATES) {
   await $.process.run(["git", "-C", c.cwd, "worktree", "prune"]).catch(() => {
   });
   if (skipped && runs.length) $.ui.toast(`ModelMancer Pro: skipped ${plural(skipped, "past commit")} that had no tests able to judge the work.`);
-  const codebase = (await $.mancer.status({}).catch(() => null))?.codebase;
+  const codebase = (await quiet(() => $.mancer.status({})))?.codebase;
   c.stored.benchmark = { repo: c.repo, at: Date.now(), runs, codebase: typeof codebase === "string" && CODEBASE.test(codebase) ? codebase : null };
   await persist($, c);
   const dir = await modelmancerDir($);
@@ -556,7 +616,7 @@ const register = (on) => {
       if (saved) c.stored = saved;
       c.base = JSON.parse(JSON.stringify(c.stored));
       c.sessionId = await $.session.id().catch(() => null);
-      const status = await Promise.resolve().then(() => $.mancer.status({})).catch(() => null);
+      const status = await quiet(() => $.mancer.status({}));
       c.repo = status?.repo ?? c.cwd.split("/").slice(-1)[0] ?? "unknown";
       const root = String((await $.session.repo().catch(() => null))?.root ?? c.cwd);
       const raw = await $.fs.read(`${root}/.modelmancer.json`).catch(() => null);
@@ -600,6 +660,8 @@ const register = (on) => {
     async ($, e, next) => next(e).then(async (r) => {
       if (!e.command && !e.isMeta) await learnNow($, c).catch(() => {
       });
+      void recheck($, c).catch(() => {
+      });
       await offNotice($, c).catch(() => {
       });
       return r;
@@ -622,9 +684,15 @@ const register = (on) => {
   on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
     const props = e.props ?? {};
     if (!showMeDue(c, props)) return next(e);
-    return showMeRow($, c, e, typeof props.bodyColumns === "number" && props.bodyColumns < 90);
+    const below = await next(e);
+    return rowAbove($, e, showMeRow($, c, e, typeof props.bodyColumns === "number" && props.bodyColumns < 90), below);
   });
 };
+function rowAbove($, e, row, below) {
+  if (!below) return row;
+  const { Box } = $.ui.resolve(e);
+  return h(Box, { flexDirection: "column" }, row, below);
+}
 async function licenseServer($) {
   return serverFromEnv(await $.env.get("MODELMANCER_LICENSE_SERVER").catch(() => void 0));
 }
@@ -672,7 +740,7 @@ function showMeRow($, c, e, narrow) {
 async function seatSource($, c) {
   const chosen = c.stored.seat ?? "auto";
   if (chosen === "auto") {
-    const status = await Promise.resolve().then(() => $.mancer.status({})).catch(() => null);
+    const status = await quiet(() => $.mancer.status({}));
     const planned = seatFromPlan(status?.plan);
     if (planned) return { seat: planned, from: "plan" };
   }
@@ -700,7 +768,7 @@ const HELP_GROUPS = [
   ["License", [
     ["activate <key>", "activate ModelMancer Pro on this computer, with the key from your purchase email"],
     ["status", "your plan, what is on, and this repository"],
-    ["deactivate", "free this computer's place on your license"]
+    ["deactivate", "turn Pro off on this computer; its place on your license is free within 14 days"]
   ]],
   ["Reports", [
     ["week [csv]", "your weeks, from all your synced machines"],
@@ -713,13 +781,13 @@ const HELP_GROUPS = [
     ["cloud [YYYY-MM] [csv]", "usage per cloud provider and model (Enterprise)"]
   ]],
   ["Models", [
-    ["benchmark [report|share on|off|models=<id>,<id>]", "try models on past tasks of this repository"],
+    ['benchmark [report|share on|off|models=<id>,<id>|test="npm test"]', "try models on past tasks of this repository"],
     ["impact <new model> [vs <current model>] [all]", "compare two models on your benchmark, or pooled"],
     ["verdict <new model> [vs <current model>]", "which kinds of work to move to a new model"],
     ["insights", "community results for this kind of codebase"]
   ]],
   ["Scheduling", [
-    ["schedule <task>", "start a task now if it fits your usage left, else after the limit resets"],
+    ["schedule <task>", "start a task now if it fits your usage left, else after the limit resets (keep the session open until then)"],
     ["jobs [clear]", "the queued tasks; clear removes them"]
   ]],
   ["Sync", [["sync [on|join <code>|code|now|off]", "share your learning and project names across your machines, end-to-end encrypted"]]],
@@ -770,13 +838,25 @@ function unknownText(word) {
   return `"${word.slice(0, 40)}" is not a /pro command.${s ? ` Did you mean ${s}?` : ""} /pro help lists them all.`;
 }
 function overdueText(jobs) {
-  const names = jobs.map((j) => `"${j.text.slice(0, 60)}"`).join("; ");
-  return `ModelMancer Pro: ${plural(jobs.length, "queued task")} came due while Claude Code was closed, so ${jobs.length === 1 ? "it was" : "they were"} not run and ${jobs.length === 1 ? "was" : "were"} removed from the queue: ${names}. To run one, start it now, or queue it again with /pro schedule <task>.`;
+  const one = jobs.length === 1;
+  return `ModelMancer Pro: ${plural(jobs.length, "queued task")} came due while Claude Code was closed, so ${one ? "it was" : "they were"} not run. /pro jobs shows ${one ? "it" : "them"}.`;
+}
+function jobsText(jobs) {
+  if (!jobs.length) return "No queued tasks.";
+  const waiting = jobs.filter((j) => !j.missed);
+  const missed = jobs.filter((j) => j.missed);
+  return [
+    ...waiting.map((j) => `${localTime(j.runAt)} \xB7 ${j.text.length > 80 ? `${j.text.slice(0, 80)}\u2026` : j.text}`),
+    ...missed.length ? ["Not run, because Claude Code was closed when they came due. /pro schedule <its text> starts one again:", ...missed.map((j) => `- ${j.text}`), "/pro jobs clear missed removes these; /pro jobs clear removes everything queued."] : []
+  ].join("\n");
 }
 function month(arg) {
-  return /^\d{4}-\d{2}$/.test(arg ?? "") ? arg : (/* @__PURE__ */ new Date()).toISOString().slice(0, 7);
+  return monthFrom(arg ?? "") ?? localMonth(Date.now());
 }
-const monthWords = (m) => m === (/* @__PURE__ */ new Date()).toISOString().slice(0, 7) ? "this month" : `in ${m}`;
+const notAMonth = (arg) => arg && !monthFrom(arg) ? `"${arg.slice(0, 40)}" is not a month. Write it like 2026-12.` : null;
+const notAnOption = (given, options, command) => !given || options.includes(given) ? null : `"${given.slice(0, 40)}" is not an option of /pro ${command}. Use: ${options.join(", ")}.`;
+const MAX_LINES = 40;
+const monthWords = (m) => m === localMonth(Date.now()) ? "this month" : `in ${m}`;
 const ALL_TOOLS = "Includes tasks from Claude Code, the ModelMancer proxy, OpenCode and Gemini CLI on this computer.";
 const SHARE_LINE = "ModelMancer can share anonymous weekly counts to tune its starting picks for everyone; nothing is sent until you say yes. /mancer share shows exactly what.";
 async function shareUnanswered($) {
@@ -787,10 +867,17 @@ async function shareUnanswered($) {
     return true;
   }
 }
+const NEEDS_FREE = /* @__PURE__ */ new Set(["projects", "invoice", "csv", "week", "weeks", "savings", "report", "schedule", "cloud"]);
+const FREE_SILENT = "ModelMancer Pro works with the free ModelMancer plugin, which does not answer here. Not installed? /plugin install modelmancer --marketplace ModelMancerHQ/ModelMancer. Installed? Turn it on under /plugin, or update it: /plugin update modelmancer@modelmancer. Then run /reload-plugins and try again.";
+async function freeAnswers($) {
+  const asked = async (ask) => Promise.resolve().then(ask).then(() => true, () => false);
+  return await asked(() => $.mancer.status({})) || await asked(() => $.mancer.receipts({ since: Date.now() }));
+}
 async function proCommand($, c, args) {
   const reply = (text) => ({ text, isTextDisplayOnly: true });
   const [sub = "status", ...rest] = args.trim().split(/\s+/).filter(Boolean);
   const arg = rest.join(" ");
+  if (NEEDS_FREE.has(sub.toLowerCase()) && !await freeAnswers($)) return reply(FREE_SILENT);
   switch (sub.toLowerCase()) {
     case "help":
       return reply(helpText());
@@ -815,14 +902,16 @@ async function proCommand($, c, args) {
       const sent = has(c.verdict, "team") ? await teamSync($, c, Date.now()).then(() => c.stored.lastUpload > 0, () => false) : false;
       const share = c.verdict?.ok && await shareUnanswered($) ? `
 ${SHARE_LINE}` : "";
-      return reply(describeVerdict(c.verdict) + (sent ? "\nYour usage so far is on the team dashboard; it updates once a week." : "") + share);
+      return reply(`${c.verdict?.ok ? "Activated. " : ""}${describeVerdict(c.verdict)}${c.verdict?.ok ? "\n/pro help shows what you can do with it; /pro status what is on." : ""}` + (sent ? "\nYour usage so far is on the team dashboard; it updates once a week." : "") + share);
     }
     case "status":
       return reply(await statusText($, c));
     case "sync": {
       const g = gate(c, "sync", "sync");
       if (g) return reply(g);
-      const what = rest[0] ?? "status";
+      const what = rest[0]?.toLowerCase() ?? "status";
+      const wrong = notAnOption(what, ["status", "on", "join", "code", "now", "off"], "sync");
+      if (wrong) return reply(wrong);
       if (what === "on" || what === "code") {
         if (!c.stored.sync.key) {
           if (what === "code") return reply("Sync is off. /pro sync on turns it on.");
@@ -862,7 +951,7 @@ ${SHARE_LINE}` : "";
         const key = syncKey(c);
         if (key) await serverJson($, c, "/v1/sync/delete", { sid: await syncId(key) });
         c.stored.sync = { key: null, lastPush: 0, lastPull: 0, peers: 0 };
-        await $.mancer.setPeers({ learned: [] }).catch(() => null);
+        await quiet(() => $.mancer.setPeers({ learned: [] }));
         await persist($, c);
         return reply("Sync is off on this machine, and this machine's copy is deleted from the server.");
       }
@@ -872,12 +961,14 @@ ${SHARE_LINE}` : "";
     case "cloud": {
       const g = gate(c, "cloud-reporting", "cloud");
       if (g) return reply(g);
-      const m = month(rest.find((x) => /^\d{4}-\d{2}$/.test(x)));
+      const wrongMonth = notAMonth(rest.find((x) => x.toLowerCase() !== "csv"));
+      if (wrongMonth) return reply(wrongMonth);
+      const m = rest.find((x) => monthFrom(x)) ?? (/* @__PURE__ */ new Date()).toISOString().slice(0, 7);
       await teamRulesNow($, c).catch(() => {
       });
       const factors = c.team.rules?.factors ?? {};
       const lines = cloudLines(cloudRows(await allReceipts($, 0), m), factors);
-      return reply(rest.includes("csv") ? cloudCsv(lines) : `${cloudText(lines, m)}
+      return reply(rest.some((x) => x.toLowerCase() === "csv") ? cloudCsv(lines) : `${cloudText(lines, m)}
 ${factorsText(factors)}`);
     }
     case "verdict": {
@@ -890,7 +981,7 @@ ${factorsText(factors)}`);
       const oldModel = vs === "vs" && oldArg && /^[a-z0-9.-]{3,60}$/.test(oldArg) ? oldArg : currentModel(learned, runs, newModel);
       if (!oldModel) return reply(`Which model to compare with? /pro verdict ${newModel} vs <current model id>`);
       const d = has(c.verdict, "benchmark") ? await serverJson($, c, "/v1/bench/global", {}) : null;
-      const status = await $.mancer.status({}).catch(() => null);
+      const status = await quiet(() => $.mancer.status({}));
       const codebase = typeof status?.codebase === "string" && CODEBASE.test(status.codebase) ? status.codebase : null;
       const community = has(c.verdict, "defaults") ? communityOf(c.stored.defaults.data) : null;
       const v = proVerdict({ newModel, oldModel, runs, pooled: Array.isArray(d?.cells) ? d.cells : [], pooledSlices: Array.isArray(d?.slices) ? d.slices : [], learned, community, tool: "claude-code", codebase });
@@ -899,7 +990,7 @@ ${factorsText(factors)}`);
     case "insights": {
       const g = gate(c, "defaults", "insights");
       if (g) return reply(g);
-      const status = await $.mancer.status({}).catch(() => null);
+      const status = await quiet(() => $.mancer.status({}));
       const codebase = typeof status?.codebase === "string" && CODEBASE.test(status.codebase) ? status.codebase : null;
       return reply(communityInsights(communityOf(c.stored.defaults.data), "claude-code", codebase).join("\n"));
     }
@@ -936,11 +1027,14 @@ ${factorsText(factors)}`);
     case "deactivate": {
       if (!c.stored.token) return reply("Nothing to deactivate: there is no license on this computer.");
       const done = c.server ? await $.http.fetch(`${c.server}/v1/deactivate`, post({ token: c.stored.token, device: c.stored.deviceId })).catch(() => null) : null;
+      const plan = c.verdict?.ok ? c.verdict.payload.plan : c.stored.org ? "team" : null;
+      const offline = c.verdict?.ok === true && c.verdict.payload.dev === "*";
       c.stored.token = null;
       c.verdict = null;
+      c.stored.renewFail = void 0;
+      await withdraw($, c);
       await persist($, c);
-      if (done?.ok) return reply("This computer is deactivated; its place on your license is free for another computer.");
-      return reply(`This computer is deactivated, but the license server couldn't be reached to free its place: it frees itself within 14 days. ${HELP}`);
+      return reply(deactivatedText(done ? { ok: done.ok === true, status: done.status } : null, plan, offline));
     }
     case "map": {
       const m = arg.match(/^([^/]{1,80})\/(.{1,80})$/);
@@ -955,39 +1049,49 @@ ${factorsText(factors)}`);
     case "projects": {
       const g = gate(c, "projects", "projects");
       if (g) return reply(g);
+      const wrong = notAMonth(rest[0]);
+      if (wrong) return reply(wrong);
       const m = month(rest[0]);
       const lines = ledger(await allReceipts($, 0), c.stored.projects, m);
       if (!lines.length) return reply(`No finished tasks ${monthWords(m)}${m === month() ? " yet" : ""}.`);
-      return reply([...lines.map((l) => `${l.client} / ${l.project}: ${plural(l.tasks, "task")} \xB7 ${usd(l.usd)} \xB7 ${Math.round(l.share * 100)}%`), `Costs at API prices, ${m}. ${ALL_TOOLS}`].join("\n"));
+      const more = lines.length - MAX_LINES;
+      return reply([...lines.slice(0, MAX_LINES).map((l) => `${l.client} / ${l.project}: ${plural(l.tasks, "task")} \xB7 ${usd(l.usd)} \xB7 ${Math.round(l.share * 100)}%`), ...more > 0 ? [`\u2026 and ${more} more: /pro csv has them all.`] : [], `Costs at API prices, ${m}. ${ALL_TOOLS}`].join("\n"));
     }
     case "invoice": {
       const g = gate(c, "projects", "invoice");
       if (g) return reply(g);
-      const fee = arg.match(/fee=(\d+(\.\d+)?)/)?.[1];
-      const cur = arg.match(/currency=([A-Za-z]{3})/)?.[1]?.toUpperCase();
-      const m = arg.match(/\b(\d{4}-\d{2})\b/)?.[1];
-      const asked = arg.replace(/\b\d{4}-\d{2}\b|fee=\S+|currency=\S+/g, "").trim();
+      const want = invoiceAsk(arg);
+      if ("error" in want) return reply(want.error);
+      const asked = want.client;
       if (!asked) return reply("Usage: /pro invoice <client> [YYYY-MM] [fee=<monthly subscription>] [currency=EUR]");
       const all = ledger(await allReceipts($, 0), c.stored.projects);
       const clients = [...new Set(all.map((l) => l.client))].sort((a, b) => a.localeCompare(b));
       const client = clients.find((x) => x.toLowerCase() === asked.toLowerCase());
       if (!client) return reply(clients.length ? `No client named "${asked.slice(0, 80)}". Clients with tasks: ${clients.join(", ")}.` : "No clients yet: /pro map <client>/<project> names the client of this repository.");
-      return reply(`${clientReport(all, client, month(m), { fee: fee ? Number(fee) : void 0, currency: cur })}
+      return reply(`${clientReport(all, client, want.month ?? month(), { fee: want.fee, currency: want.currency })}
 ${ALL_TOOLS}`);
     }
     case "csv": {
       const g = gate(c, "projects", "csv");
       if (g) return reply(g);
-      return reply(ledgerCsv(ledger(await allReceipts($, 0), c.stored.projects)));
+      const all = ledger(await allReceipts($, 0), c.stored.projects);
+      const csv = ledgerCsv(all);
+      const dir = await modelmancerDir($);
+      if (all.length <= MAX_LINES || !dir) return reply(csv);
+      const file = `${dir}/pro-usage.csv`;
+      const wrote = await $.fs.write(file, csv).then(() => true, () => false);
+      return reply(wrote ? `Wrote ${plural(all.length, "row")} to ${file}.` : csv);
     }
     case "week":
     case "weeks": {
       const g = gate(c, "savings", "week");
       if (g) return reply(g);
+      const wrong = notAnOption(rest[0]?.toLowerCase(), ["csv"], "week");
+      if (wrong) return reply(wrong);
       await syncPull($, c).catch(() => null);
       const now = Date.now();
       const rows = mergeWeeks(weekRows(await allReceipts($, now - WEEKS * 7 * 864e5), now), c.peerWeeks);
-      if (rest.includes("csv")) return reply(weeksCsv(rows));
+      if (rest.length) return reply(weeksCsv(rows));
       const note = c.stored.sync.key ? "" : "\nOnly this machine: /pro sync on adds your other machines (end-to-end encrypted).";
       const team = has(c.verdict, "team") ? teamWeeksText(rows, await serverJson($, c, "/v1/team/totals", {}).catch(() => null)) : "";
       return reply(weeksText(rows, 1 + c.peerWeeks.length) + note + (team ? `
@@ -997,65 +1101,84 @@ ${team}` : ""));
     case "savings": {
       const g = gate(c, "savings", "savings");
       if (g) return reply(g);
+      const wrong = notAMonth(rest[0]);
+      if (wrong) return reply(wrong);
       const m = month(rest[0]);
-      const all = await allReceipts($, Date.parse(`${m}-01T00:00:00Z`) - 4 * 864e5);
-      const rs = all.filter((r) => new Date(r.endedAt).toISOString().startsWith(m));
+      const all = await allReceipts($, new Date(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1).getTime() - 4 * 864e5);
+      const rs = all.filter((r) => localMonth(r.endedAt) === m);
       return reply(savingsText(savings(rs, 0, all), monthWords(m)));
     }
     case "report": {
       const g = gate(c, "savings", "report");
       if (g) return reply(g);
-      const home = await $.env.get("HOME").catch(() => void 0);
-      if (!home) return reply("Could not find your home folder to write the report.");
+      const dir = await modelmancerDir($);
+      if (!dir) return reply("Could not find your home folder to write the report.");
       const now = Date.now();
       const report = personalReport(await allReceipts($, now - 31 * 864e5), c.stored.peaks, now, c.stored.declared);
-      const file = `${home}/.modelmancer/pro-report.html`;
+      const file = `${dir}/pro-report.html`;
       await $.fs.write(file, await personalPage(report));
       const opener = c.platform === "macos" ? ["open", file] : c.platform === "windows" ? ["cmd", "/c", "start", "", file] : c.platform === "linux" || c.platform === "wsl" ? ["xdg-open", file] : null;
       const opened = opener ? (await $.process.run(opener).catch(() => null))?.exitCode === 0 : false;
       const t = report.overview.totals;
       const saved = t.withBaseline ? ` ModelMancer saved about ${usd(t.saved)} at API prices against your own setting.` : "";
-      return reply(`${opened ? "Opened" : "Wrote"} your report: file://${file}
+      return reply(`${opened ? "Opened" : "Wrote"} your report: ${encodeURI(`file://${file.startsWith("/") ? "" : "/"}${file.replace(/\\/g, "/")}`)}
 ${plural(t.tasks, "task")} in the last 31 days, ${usd(t.usd)} at API prices.${saved} It is built on this computer from its own receipts; nothing was uploaded.`);
     }
     case "schedule": {
       const g = gate(c, "schedule", "schedule");
       if (g) return reply(g);
       if (!arg) return reply("Usage: /pro schedule <the task to run>. It starts now if it fits your usage left, otherwise right after the limit resets.");
-      const lim = await $.mancer.limits({}).catch(() => null);
+      const before = c.stored.jobs.length;
+      c.stored.jobs = withoutMissed(c.stored.jobs, arg);
+      if (c.stored.jobs.length !== before) await persist($, c);
+      const lim = await quiet(() => $.mancer.limits({}));
       const fit = lim?.fit;
       const plan = whenToRun({ fiveHourLeft: fit?.fiveHourLeft ?? null, weeklyLeft: fit?.weeklyLeft ?? null, fiveHourResetsAt: fit?.resetsAt?.fiveHour, weeklyResetsAt: fit?.resetsAt?.weekly }, { weekly: fit?.need ?? null, fiveHour: fit?.fiveHourNeed ?? null }, Date.now());
       if (plan.runAt === null) {
         $.ui.toast(plan.reason === "fits now" ? "ModelMancer Pro: fits your usage left: starting now." : "ModelMancer Pro: no estimate for this task, so it starts now.");
         return { text: arg };
       }
+      if (c.stored.jobs.filter((j) => !j.missed).length >= MAX_JOBS) return reply(`${MAX_JOBS} tasks are queued, the most there can be. /pro jobs lists them; /pro jobs clear removes them.`);
       const job = { id: crypto.randomUUID(), text: arg, runAt: plan.runAt, createdAt: Date.now() };
-      c.stored.jobs = [...c.stored.jobs, job].slice(-20);
+      c.stored.jobs = [...c.stored.jobs, job];
       await persist($, c);
       await arm($, c, job);
       return reply(`Queued for ${localTime(plan.runAt)}: ${plan.reason}. Keep this session open; /pro jobs lists queued tasks.`);
     }
     case "jobs": {
-      if (rest[0] === "clear") {
-        const n = c.stored.jobs.length;
-        c.stored.jobs = [];
+      const word = rest[0]?.toLowerCase();
+      const wrong = notAnOption(word, ["clear", "clear missed"], "jobs");
+      if (wrong) return reply(wrong);
+      if (word === "clear") {
+        const what = rest[1]?.toLowerCase();
+        const wrongClear = notAnOption(what, ["missed"], "jobs clear");
+        if (wrongClear) return reply(wrongClear);
+        const keep = what === "missed" ? c.stored.jobs.filter((j) => !j.missed) : [];
+        const n = c.stored.jobs.length - keep.length;
+        c.stored.jobs = keep;
         await persist($, c);
         return reply(n ? `Removed ${plural(n, "queued task")}.` : "No queued tasks to remove.");
       }
-      return reply(c.stored.jobs.map((j) => `${localTime(j.runAt)} \xB7 ${j.text.slice(0, 80)}`).join("\n") || "No queued tasks.");
+      return reply(jobsText(c.stored.jobs));
     }
     case "benchmark": {
       const g = gate(c, "benchmark", "benchmark");
       if (g) return reply(g);
-      if (rest[0] !== "share") await maybeAskBench($, c).catch(() => {
+      const word = rest[0]?.toLowerCase();
+      const wrong = /^(?:models|test)=/i.test(rest[0] ?? "") ? null : notAnOption(word, ["report", "share", "models=<id>,<id>", 'test="npm test"'], "benchmark");
+      if (wrong) return reply(wrong);
+      if (word !== "share") await maybeAskBench($, c).catch(() => {
       });
-      if (rest[0] === "report") {
+      if (word === "report") {
         const b = c.stored.benchmark;
         return reply(b ? reportText(score(b.runs), b.repo) : "No benchmark yet. /pro benchmark to plan one.");
       }
-      if (rest[0] === "share") {
-        if (rest[1] === "on" || rest[1] === "off") {
-          c.stored = benchAnswer(c.stored, rest[1] === "on");
+      if (word === "share") {
+        const on = rest[1]?.toLowerCase();
+        const wrongShare = notAnOption(on, ["on", "off"], "benchmark share");
+        if (wrongShare) return reply(wrongShare);
+        if (on) {
+          c.stored = benchAnswer(c.stored, on === "on");
           await persist($, c);
           if (c.stored.shareBench) await shareBenchmark($, c).catch(() => {
           });
@@ -1063,19 +1186,22 @@ ${plural(t.tasks, "task")} in the last 31 days, ${usd(t.usd)} at API prices.${sa
         }
         return reply(benchShareText(c.stored));
       }
-      const typed = arg.match(/test="([^"]+)"/)?.[1] ?? null;
+      const typed = arg.match(/\btest="([^"]+)"/i)?.[1] ?? null;
       const test = typed ?? c.testCommand;
       const source = typed ? "as you typed it" : "from this repository's .modelmancer.json";
       if (test && /[\n\r]/.test(test)) return reply("The test command must be a single line.");
       if (!test) return reply(`Tell me how to run this repo's tests: add "test": "<command>" to .modelmancer.json, or /pro benchmark test="npm test".`);
+      const asked = arg.match(/\bmodels=((?:[^\s,]+\s*,\s*)*(?!test=)[^\s,]*)/i)?.[1];
+      const candidates = asked === void 0 ? DEFAULT_CANDIDATES : candidatesFrom(asked.toLowerCase());
+      if (!candidates) return reply(`"models=${asked.slice(0, 80)}" could not be read. Write up to ${MAX_MODELS} Claude model ids with commas, like models=claude-sonnet-5-5,claude-opus-5-5. Each is tried at medium and high effort.`);
       const log = await $.process.run(["git", "-C", c.cwd, "log", "--no-merges", "--format=%H|%P|%s", "--shortstat", "-n", "200"]).catch(() => null);
       const cases = pickCases(log?.stdout ?? "", 6);
       if (!cases.length) return reply("No suitable past commits found (needs commits with 1\u20138 changed files and a descriptive message).");
-      const candidates = candidatesFrom(arg.match(/models=(\S+)/)?.[1]) ?? DEFAULT_CANDIDATES;
       const est = estimate(cases, candidates);
       const runsPlanned = cases.length * candidates.length;
       const plan = [
-        `Benchmark plan for ${c.repo}: up to ${plural(cases.length, "past task")} \xD7 ${plural(candidates.length, "model setting")}, about ${plural(runsPlanned, "run")} and ${usd(est)} at API prices, from your own plan or API key. Each run is capped at $${BENCH_BUDGET_USD}.`,
+        `Benchmark plan for ${c.repo}: up to ${plural(cases.length, "past task")} \xD7 ${plural(candidates.length, "model setting")}, about ${plural(runsPlanned, "run")} and ${usd(est)} at API prices, from your own plan or API key. Each run is capped at $${BENCH_BUDGET_USD}, so at most ${usd(runsPlanned * BENCH_BUDGET_USD)}.`,
+        `Models: ${[...new Set(candidates.map((x) => x.model))].join(", ")}, each at ${[...new Set(candidates.map((x) => x.effort))].join(" and ")} effort.`,
         `Test command (${source}): ${test}`,
         "Running tests executes this repository's code on your machine. Only continue if you trust this repository and this command.",
         "Runs work in temporary git worktrees outside the repository; each run may edit files there and run only the test command."
@@ -1123,12 +1249,15 @@ Choose one of: ${SEAT_WORDS.join(", ")}.`);
   }
 }
 async function statusText($, c) {
-  const lines = [describeVerdict(c.verdict)];
+  const lines = [describeVerdict(c.verdict, Date.now(), void 0, refusedRenewal(c))];
   if (c.verdict?.ok) {
     const on = FEATURE_WORDS.filter(([f]) => has(c.verdict, f) && (f !== "sync" || c.stored.sync.key)).map(([f, w]) => f === "sync" ? `sync (${plural(c.stored.sync.peers, "other machine")})` : f === "team" && c.budget.stored?.statuses.length ? `${w}, team budgets` : w);
     if (on.length) lines.push(`on: ${on.join(", ")}`);
     const fail = c.stored.renewFail;
-    if (fail && c.verdict.needsRenewal) lines.push(`The last renewal, ${localTime(fail.at)}, failed: ${fail.why}. It tries again at each session start. ${HELP}`);
+    if (fail && c.verdict.needsRenewal && !refusedRenewal(c)) {
+      const t = renewalText(fail.why);
+      lines.push(`The last license check, ${localTime(fail.at)}, did not work: ${t.why}. ${t.fix} Pro keeps working until ${localDate(c.verdict.payload.exp)}.`);
+    }
   }
   if (!c.stored.token && c.stored.removed) lines.push(`An admin removed this computer from your team on ${localDate(c.stored.removed)}.`);
   const p = c.stored.projects[c.repo];
@@ -1136,6 +1265,9 @@ async function statusText($, c) {
   const client = p ? ` \u2192 ${p.client} / ${p.project}` : usesProjects ? " \u2192 no client set (/pro map <client>/<project>)" : "";
   lines.push(`device: ${c.stored.deviceId.slice(0, 8)} \xB7 repo: ${c.repo}${client}`);
   const notice = updateNotice(c.stored.latest, VERSION);
+  const free = await quiet(() => $.mancer.status({}));
+  if (!free && !await freeAnswers($)) lines.push(FREE_SILENT);
+  else if (typeof free?.version === "string") lines.push(`free plugin: ${free.version.slice(0, 20)}${free.mode === "on" ? ", on" : free.mode === "observe" ? ", watching only" : free.mode === "off" ? ", off" : ""}`);
   lines.push(`version: ${VERSION}${notice ? `
 ${notice}` : ""}`);
   lines.push("/pro help lists the commands.");
@@ -1145,6 +1277,7 @@ export {
   ARGUMENT_HINT,
   BENCH_REASK,
   COMMANDS,
+  FREE_SILENT,
   HELP_GROUPS,
   NOT_ACTIVE_NOTE,
   SERVER_TIMEOUT_MS,
@@ -1158,19 +1291,24 @@ export {
   benchmarkDoneText,
   callServer,
   claimJob,
+  fromStored,
   gateText,
   helpText,
+  jobsText,
   licenseNotices,
   licenseServer,
   maybeAskBench,
   mergeStored,
   notASeat,
+  notAnOption,
   offNotice,
   overdueText,
   planFor,
   post,
   proCommand,
+  recheck,
   register,
+  rowAbove,
   seatText,
   shareBenchmark,
   shareUnanswered,

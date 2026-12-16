@@ -149,7 +149,8 @@ node "$MMPRO/addon/cli.mjs" status
 
 `status` shows the plan, seats, whether the license renews (or the date a cancelled subscription
 ends), the masked key and the rules cache. `rules`, run in a repository, shows what applies there.
-`deactivate` frees this machine's place and deletes the add-on's files. `help` lists the commands.
+`deactivate` turns Pro off in these tools and deletes the add-on's files; this machine's place is free again
+within 14 days. `help` lists the commands.
 Every message names the command in full, as you run it.
 
 A different license server (for example for an Enterprise deployment): set
