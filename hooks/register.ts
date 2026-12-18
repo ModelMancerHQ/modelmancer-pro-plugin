@@ -3,7 +3,7 @@ import { argv, benchStats, brief, candidatesFrom, costFrom, DEFAULT_CANDIDATES, 
 import { cloudRows, cloudText, factorsText } from "../lib/cloud.js";
 import { benchAnswer, BENCH_CONSENT_VERSION, benchReask, benchShareText, benchSharing, CODEBASE, consentGiven, globalImpactRows, MIN_CONTRIBUTORS } from "../lib/globalbench.js";
 import { communityInsights, communityOf, currentModel, proVerdict, proVerdictText } from "../lib/verdict.js";
-import { cloudCsv, cloudLines, impact } from "../team/analytics.js";
+import { cloudCsv, cloudLines, impact, priceFactors } from "../team/analytics.js";
 import { hex } from "../lib/ed25519.js";
 import { checkToken, describeVerdict, DEFAULT_SERVER, serverFromEnv, FEATURES, has, isLicenseKey, lapseNotice, lapseWarning, newDeviceId, offNote, seenAfterIssue, wantsRenewal } from "../lib/license.js";
 import { activationText, deactivatedText, NOT_A_KEY, renewalText } from "../lib/activation.js";
@@ -11,7 +11,7 @@ import { HELP, localDate, localMonth, localTime, plural, planName, usd } from ".
 import { clientReport, invoiceAsk, ledger, ledgerCsv, monthFrom } from "../lib/projects.js";
 import { savings, savingsText } from "../lib/savings.js";
 import { mergeWeeks, teamWeeksText, validWeeks, weekRows, weeksCsv, weeksText, WEEKS } from "../lib/weeks.js";
-import { handOver, KINDS_ACCEPTED } from "../lib/kinds.js";
+import { firstKindsOnly, KINDS_ACCEPTED } from "../lib/kinds.js";
 import { claim, due, MAX_JOBS, whenToRun, withoutMissed } from "../lib/schedule.js";
 import { keyFromCode, mergeProjects, openSnapshot, projectMap, sealSnapshot, syncCode, syncId } from "../lib/sync.js";
 import { adviceFrom, emptyPro, FORECAST_KEY, forecastLesson, learnLessons, mergePro, validPro, withCalib, withoutUntested } from "../lib/learner.js";
@@ -19,10 +19,11 @@ import { personalPage, personalReport } from "../lib/personal.js";
 import { OTHER_TOOL_RECEIPTS, parseProxyReceipts } from "../lib/proxyreceipts.js";
 import { advanced, mergeSent, parseSent, SENT_FILE, sendFrom, sentText } from "../lib/sentmarker.js";
 import { accountCodes, buildUpload, hashId, isoWeek, isSeatChoice, planFrom, READ_ACCOUNT, REMOVED_FROM_TEAM, SEAT_WORDS, seatChoiceFromWord, seatFrom, seatFromPlan, seatName } from "../lib/teamsync.js";
-import { syncTeamRules, teamText } from "../lib/teampolicy";
+import { cleanAsks, cleanPolicy, engineRules, RULES_REFRESH_MS, RULES_STORE_KEY, storedRules, teamText } from "../lib/teampolicy.js";
 import { plainVersion, updateNotice } from "../lib/update.js";
-import { budgetCheck, budgetLines, periodStart, steerAdvice, steeringFor } from "../lib/budget";
-const VERSION = "0.9.2";
+import { chosen, coachChange, coachFrom, coachText, commits, heldFor, policyBeside, policyForgotten, sentRender, stagedFiles, withFooter, withPolicy } from "../lib/steer.js";
+import { BUDGET_REFRESH_MS, BUDGET_STORE_KEY, budgetLines, cleanStatuses, MAX_SCOPES, noticesDue, periodKey, periodStart, scopesOf, steerAdvice, steeringFor, storedBudget, usageRows } from "../lib/budget.js";
+const VERSION = "0.9.3";
 const KEYS_HEX = { k1: "d4b0df8487738d958f901cfd2db3150187e4cd5afc26ce23183f41632e051880" };
 const keys = () => Object.fromEntries(Object.entries(KEYS_HEX).map(([k, v]) => [k, hex.from(v)]));
 const fresh = () => ({
@@ -77,7 +78,7 @@ function fromStored(saved) {
   const v = saved;
   if (typeof v?.deviceId !== "string" || !v.deviceId) return null;
   const s = sound(v);
-  return { ...fresh(), ...s, sync: { ...fresh().sync, ...s.sync }, defaults: { ...fresh().defaults, ...v.defaults }, learner: validPro(v.learner) ? withoutUntested(v.learner) : emptyPro(), seat: isSeatChoice(v.seat) ? v.seat : void 0, showMe: typeof v.showMe === "boolean" ? v.showMe : void 0, showMeAsked: typeof v.showMeAsked === "number" ? v.showMeAsked : void 0, notActiveTold: typeof v.notActiveTold === "number" && Number.isFinite(v.notActiveTold) ? v.notActiveTold : void 0, offTold: typeof v.offTold === "number" && Number.isFinite(v.offTold) ? v.offTold : void 0, latest: plainVersion(v.latest) ? v.latest : null, updateTold: plainVersion(v.updateTold) ? v.updateTold : null, modelsTold: typeof v.modelsTold === "string" && v.modelsTold.length <= 400 ? v.modelsTold : void 0, benchConsent: consentVersion(v.benchConsent), benchAsked: consentVersion(v.benchAsked) };
+  return { ...fresh(), ...s, sync: { ...fresh().sync, ...s.sync }, defaults: { ...fresh().defaults, ...v.defaults }, learner: validPro(v.learner) ? withoutUntested(v.learner) : emptyPro(), seat: isSeatChoice(v.seat) ? v.seat : void 0, showMe: typeof v.showMe === "boolean" ? v.showMe : void 0, showMeAsked: typeof v.showMeAsked === "number" ? v.showMeAsked : void 0, notActiveTold: typeof v.notActiveTold === "number" && Number.isFinite(v.notActiveTold) ? v.notActiveTold : void 0, offTold: typeof v.offTold === "number" && Number.isFinite(v.offTold) ? v.offTold : void 0, latest: plainVersion(v.latest) ? v.latest : null, updateTold: plainVersion(v.updateTold) ? v.updateTold : null, modelsTold: typeof v.modelsTold === "string" && v.modelsTold.length <= 400 ? v.modelsTold : void 0, benchConsent: consentVersion(v.benchConsent), benchAsked: consentVersion(v.benchAsked), coach: v.coach === void 0 ? void 0 : coachFrom(v.coach) };
 }
 function mergeStored(base, ours, theirs) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -220,11 +221,11 @@ async function syncPush($, c, force = false) {
 const withTimes = (c) => Object.fromEntries(Object.entries(c.stored.projects).map(([k, v]) => [k, { ...v, at: c.stored.projectsAt[k] ?? 0 }]));
 async function refreshDefaults($, c) {
   if (!has(c.verdict, "defaults")) return;
-  if (c.stored.defaults.data) await handOver((x) => $.mancer.setDefaults({ defaults: x }), c.stored.defaults.data).catch(() => null);
+  if (c.stored.defaults.data) await giveDefaults($, c.stored.defaults.data).catch(() => null);
   if (Date.now() - c.stored.defaults.at < 24 * HOUR) return;
   const d = await serverJson($, c, "/v1/defaults", { accepts: [KINDS_ACCEPTED] });
   if (!d) return;
-  const r = d.defaults ? await handOver((x) => $.mancer.setDefaults({ defaults: x }), d.defaults).catch(() => null) : null;
+  const r = d.defaults ? await giveDefaults($, d.defaults).catch(() => null) : null;
   c.stored.defaults = { at: Date.now(), data: r?.accepted ? d.defaults : c.stored.defaults.data };
   await persist($, c);
 }
@@ -263,7 +264,7 @@ async function learnNow($, c) {
   c.forecastCheck = f.check;
   if (f.learn) learner = withCalib(learner, FORECAST_KEY, f.learn.shown, f.learn.actual);
   c.stored.learner = learner;
-  await handOver((x) => $.mancer.setAdvice({ advice: x }), steerAdvice(adviceFrom(mergePro(learner, c.peerLearners)), c.repo, steeringFor(c.budget.stored, c.budget.scopes))).catch(() => null);
+  await giveAdvice($, steerAdvice(adviceFrom(mergePro(learner, c.peerLearners)), c.repo, steeringFor(c.budget.stored, c.budget.scopes))).catch(() => null);
   await persist($, c);
 }
 async function adopt(c, t, now) {
@@ -593,7 +594,7 @@ async function runBenchmark($, c, test, max, candidates = DEFAULT_CANDIDATES) {
   });
 }
 const register = (on) => {
-  const c = { server: DEFAULT_SERVER, stored: fresh(), base: fresh(), verdict: null, repo: "unknown", cwd: ".", sessionId: null, testCommand: null, platform: "unknown", peerLearners: [], peerWeeks: [], forecastCheck: null, team: { rules: null, enforced: false, refused: false, code: "" }, budget: { stored: null, scopes: [] } };
+  const c = { server: DEFAULT_SERVER, stored: fresh(), base: fresh(), verdict: null, repo: "unknown", cwd: ".", sessionId: null, testCommand: null, platform: "unknown", peerLearners: [], peerWeeks: [], forecastCheck: null, team: { rules: null, enforced: false, refused: false, code: "" }, budget: { stored: null, scopes: [] }, policy: "unchecked", freeOn: false };
   let attached = false;
   let started = false;
   on("session.attach", async ($, e, next) => {
@@ -657,7 +658,9 @@ const register = (on) => {
   });
   on(
     "prompt.submit",
-    async ($, e, next) => next(e).then(async (r) => {
+    async ($, e, next) => next(await coachPrompt($, c, e)).then(async (r) => {
+      if (c.policyNow && r?.drop !== void 0) c.policy = policyForgotten(c.policy);
+      c.policyNow = false;
       if (!e.command && !e.isMeta) await learnNow($, c).catch(() => {
       });
       void recheck($, c).catch(() => {
@@ -668,6 +671,7 @@ const register = (on) => {
     })
   );
   on("session.end", async ($, e, next) => {
+    if (e.reason !== "other") c.policy = policyForgotten(c.policy);
     await learnNow($, c).catch(() => {
     });
     try {
@@ -681,6 +685,29 @@ const register = (on) => {
     return next(e);
   });
   on("command.run", { command: "pro" }, async ($, e) => proCommand($, c, e.args));
+  on("prompt.compose", async ($, e, next) => {
+    const r = await next(e);
+    if (!coaching(c).delegation || !c.freeOn || !Array.isArray(r?.sections)) return r;
+    if (sentRender(e.traits)) c.policy = "system";
+    return { ...r, sections: withPolicy(r.sections) };
+  });
+  on("tool.call", async ($, e, next) => {
+    const held = await holdCommit($, c, e);
+    if (held) return { deny: held };
+    const r = await next(e);
+    if (!r || typeof r !== "object" || "deny" in r) return r;
+    const said = await toolNotes($, c, e);
+    return said.length ? { ...r, context: [...Array.isArray(r.context) ? r.context : [], ...said] } : r;
+  });
+  on("agent.spawn", async ($, e, next) => {
+    const prompt = coaching(c).delegation && c.freeOn ? withFooter(e.prompt, e) : null;
+    return next(prompt ? { ...e, prompt } : e);
+  });
+  on("session.compact", async ($, e, next) => {
+    const r = await next(e);
+    c.policy = policyForgotten(c.policy);
+    return r;
+  });
   on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
     const props = e.props ?? {};
     if (!showMeDue(c, props)) return next(e);
@@ -688,6 +715,49 @@ const register = (on) => {
     return rowAbove($, e, showMeRow($, c, e, typeof props.bodyColumns === "number" && props.bodyColumns < 90), below);
   });
 };
+function coaching(c) {
+  return c.verdict?.ok ? coachFrom(c.stored.coach) : { reminders: false, delegation: false, hold: false };
+}
+async function coachPrompt($, c, e) {
+  if (e.command || e.isMeta) return e;
+  const coach = coaching(c);
+  if (!coach.reminders && !coach.delegation && !coach.hold) return e;
+  const status = await quiet(() => $.mancer.status({}));
+  c.freeOn = status?.mode === "on";
+  if (!c.freeOn || !coach.reminders && !coach.delegation) return e;
+  const kind = e.origin?.kind;
+  const person = !["task-notification", "peer-send-message", "observer", "observer-activity"].includes(kind);
+  if (!person && kind !== "task-notification") return e;
+  const preview = await quiet(() => $.mancer.preview({ text: String(e.text ?? ""), notice: !person }));
+  const said = chosen(preview?.notes, coach);
+  if (person && coach.delegation) {
+    const p = policyBeside(c.policy, true);
+    c.policy = p.state;
+    if (p.text) {
+      said.push(p.text);
+      c.policyNow = true;
+    }
+  }
+  return said.length ? { ...e, context: [...Array.isArray(e.context) ? e.context : [], ...said] } : e;
+}
+async function holdCommit($, c, e) {
+  if (e.tool !== "Bash" || !commits(e.command) || !coaching(c).hold) return null;
+  c.freeOn = (await quiet(() => $.mancer.status({})))?.mode === "on";
+  if (!c.freeOn) return null;
+  const staged = await $.process.run(["git", "diff", "--cached", "--name-only"], { cwd: c.cwd }).catch(() => null);
+  const files = stagedFiles(staged);
+  if (!files.length) return null;
+  const held = heldFor(await quiet(() => $.mancer.review({ files })));
+  if (!held) return null;
+  $.ui.toast(held.toast);
+  return held.request;
+}
+async function toolNotes($, c, e) {
+  const coach = coaching(c);
+  if (!coach.reminders && !coach.delegation || !c.freeOn || typeof e.tool_use_id !== "string") return [];
+  const kept = await quiet(() => $.mancer.notes({ call: e.tool_use_id }));
+  return chosen(kept?.notes, coach);
+}
 function rowAbove($, e, row, below) {
   if (!below) return row;
   const { Box } = $.ui.resolve(e);
@@ -738,16 +808,16 @@ function showMeRow($, c, e, narrow) {
   );
 }
 async function seatSource($, c) {
-  const chosen = c.stored.seat ?? "auto";
-  if (chosen === "auto") {
+  const chosen2 = c.stored.seat ?? "auto";
+  if (chosen2 === "auto") {
     const status = await quiet(() => $.mancer.status({}));
     const planned = seatFromPlan(status?.plan);
     if (planned) return { seat: planned, from: "plan" };
   }
   const id = await $.session.identity().catch(() => null);
   const plan = await loginPlan($);
-  const seat = seatFrom(chosen, id?.kind ?? null, id?.organizationType ?? null, plan.planText);
-  return { seat, from: chosen === "auto" && seat !== "unknown" ? "login" : null };
+  const seat = seatFrom(chosen2, id?.kind ?? null, id?.organizationType ?? null, plan.planText);
+  return { seat, from: chosen2 === "auto" && seat !== "unknown" ? "login" : null };
 }
 const seatNow = async ($, c) => (await seatSource($, c)).seat;
 async function seatLine($, c) {
@@ -790,6 +860,7 @@ const HELP_GROUPS = [
     ["schedule <task>", "start a task now if it fits your usage left, else after the limit resets (keep the session open until then)"],
     ["jobs [clear]", "the queued tasks; clear removes them"]
   ]],
+  ["Coaching", [["coach [on|off|reminders|delegation|hold on|off]", "give Claude ModelMancer's risk reminders, delegation policy and helper notes, and hold risky commits for one review (on mode)"]]],
   ["Sync", [["sync [on|join <code>|code|now|off]", "share your learning and project names across your machines, end-to-end encrypted"]]],
   ["Team (Team plan)", [
     ["team", "your team's rules and budgets for this repository, your member code and seat on the dashboard, and whether you are shown individually"],
@@ -798,7 +869,7 @@ const HELP_GROUPS = [
   ]]
 ];
 const COMMANDS = [...new Set(HELP_GROUPS.flatMap(([, cmds]) => cmds.map(([c]) => c.split(" ")[0])).concat(["help", "weeks"]))];
-const ARGUMENT_HINT = "[help|activate <key>|status|deactivate|week|savings|report|projects|invoice <client>|csv|map <client>/<project>|cloud|benchmark|impact|verdict <model>|insights|schedule <task>|jobs [clear]|sync|team [individual on|off]|seat <seat>]";
+const ARGUMENT_HINT = "[help|activate <key>|status|deactivate|week|savings|report|projects|invoice <client>|csv|map <client>/<project>|cloud|benchmark|impact|verdict <model>|insights|schedule <task>|jobs [clear]|sync|coach [on|off]|team [individual on|off]|seat <seat>]";
 function helpText() {
   const lines = ["ModelMancer Pro commands:"];
   for (const [group, cmds] of HELP_GROUPS) {
@@ -1232,6 +1303,15 @@ Not started.`);
       });
       return reply([teamText({ member: await hashId(c.stored.deviceId, org), person: showMe(c), seat: await seatLine($, c), offline, rules: c.team.rules, enforced: c.team.enforced, refused: c.team.refused, modelsSkipped: c.team.modelsSkipped, code: c.team.code, repo: c.repo }), ...budgetLines(c.budget.stored?.statuses ?? [], c.budget.scopes, c.repo)].join("\n"));
     }
+    case "coach": {
+      if (!c.verdict?.ok) return reply(coachText(coachFrom(c.stored.coach), false));
+      if (!rest.length) return reply(coachText(coachFrom(c.stored.coach), true));
+      const next = coachChange(coachFrom(c.stored.coach), rest);
+      if (!next) return reply("Say /pro coach on or off, or /pro coach reminders, delegation or hold, then on or off.");
+      c.stored.coach = next;
+      await persist($, c);
+      return reply(`Saved. ${coachText(next, true)}`);
+    }
     case "seat": {
       const g = gate(c, "team", "seat");
       if (g) return reply(g);
@@ -1253,6 +1333,7 @@ async function statusText($, c) {
   if (c.verdict?.ok) {
     const on = FEATURE_WORDS.filter(([f]) => has(c.verdict, f) && (f !== "sync" || c.stored.sync.key)).map(([f, w]) => f === "sync" ? `sync (${plural(c.stored.sync.peers, "other machine")})` : f === "team" && c.budget.stored?.statuses.length ? `${w}, team budgets` : w);
     if (on.length) lines.push(`on: ${on.join(", ")}`);
+    lines.push(coachText(coachFrom(c.stored.coach), true).split(". ")[0] + ".");
     const fail = c.stored.renewFail;
     if (fail && c.verdict.needsRenewal && !refusedRenewal(c)) {
       const t = renewalText(fail.why);
@@ -1273,6 +1354,103 @@ ${notice}` : ""}`);
   lines.push("/pro help lists the commands.");
   return lines.join("\n");
 }
+const sameAsFirstKinds = (x) => JSON.stringify(firstKindsOnly(x)) === JSON.stringify(x);
+async function giveDefaults($, x) {
+  const r = await $.mancer.setDefaults({ defaults: x });
+  if (r?.accepted || sameAsFirstKinds(x)) return r;
+  return await $.mancer.setDefaults({ defaults: firstKindsOnly(x) });
+}
+async function giveAdvice($, x) {
+  const r = await $.mancer.setAdvice({ advice: x });
+  if (r?.accepted || sameAsFirstKinds(x)) return r;
+  return await $.mancer.setAdvice({ advice: firstKindsOnly(x) });
+}
+async function giveTeamRules($, x) {
+  const r = await $.mancer.setTeamRules({ rules: x });
+  if (r?.accepted || sameAsFirstKinds(x)) return r;
+  return await $.mancer.setTeamRules({ rules: firstKindsOnly(x) });
+}
+async function fetchTeamRules($, i) {
+  const kept = storedRules(await $.store.get(RULES_STORE_KEY).catch(() => void 0), i.org);
+  if (kept && i.now - kept.fetchedAt < RULES_REFRESH_MS) return kept;
+  const res = await $.http.fetch(`${i.server}/v1/team/rules`, { method: "POST", headers: { "content-type": "application/json" }, timeoutMs: 5e3, body: JSON.stringify({ token: i.token, device: i.device, accepts: ["modelFor", KINDS_ACCEPTED] }) }).catch(() => null);
+  if (!res?.ok) return kept;
+  const body = await res.json().catch(() => null);
+  const c = cleanPolicy(body?.rules ?? null);
+  if (!c.ok || typeof body?.version !== "number") return kept;
+  const asks = cleanAsks(body?.asks);
+  const factors = priceFactors(body?.factors);
+  const next = { policy: c.policy, version: body.version, fetchedAt: i.now, org: i.org, ...asks ? { asks } : {}, ...Object.keys(factors).length ? { factors } : {} };
+  await $.store.set(RULES_STORE_KEY, next).catch(() => {
+  });
+  return next;
+}
+async function applyTeamAsks($, asks) {
+  try {
+    await $.mancer.setTeamAsks({ sharing: asks?.sharing === true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function applyTeamRules($, policy, repo) {
+  const rules = policy ? engineRules(policy, repo) : null;
+  let r;
+  try {
+    r = await giveTeamRules($, rules);
+  } catch {
+    return "unsupported";
+  }
+  if (r?.accepted === true) return "enforced";
+  if (!rules?.modelFor) return "refused";
+  const { modelFor: _, ...floors } = rules;
+  try {
+    r = await giveTeamRules($, floors);
+  } catch {
+    return "refused";
+  }
+  return r?.accepted === true ? "floors-only" : "refused";
+}
+async function syncTeamRules($, i) {
+  const code = await hashId(i.repo, i.org);
+  const rules = await fetchTeamRules($, i);
+  const applied = await applyTeamRules($, rules?.policy ?? null, code);
+  await applyTeamAsks($, rules?.asks);
+  return { rules, enforced: applied === "enforced" || applied === "floors-only", refused: applied === "refused", modelsSkipped: applied === "floors-only", code };
+}
+async function syncBudgets($, i) {
+  const last = storedBudget(await $.store.get(BUDGET_STORE_KEY).catch(() => void 0), i.org);
+  const current = (s) => periodKey(s.period, last.fetchedAt) === periodKey(s.period, i.now);
+  const kept = last && { ...last, statuses: last.statuses.filter(current) };
+  const rolled = !!last && !!kept && kept.statuses.length < last.statuses.length;
+  if (kept && !i.force && !rolled && i.now - kept.fetchedAt < BUDGET_REFRESH_MS) return kept;
+  const usage = await usageRows(await i.receipts(), i.org, i.declared, i.now);
+  const scopes = [.../* @__PURE__ */ new Set([...await scopesOf(i.repo, i.org, i.declared), ...usage.map((u) => u.scope)])].slice(0, MAX_SCOPES);
+  const body = JSON.stringify({ token: i.token, device: i.device, usage, scopes });
+  const res = await $.http.fetch(`${i.server}/v1/team/budget`, { method: "POST", headers: { "content-type": "application/json" }, body, timeoutMs: 5e3 }).catch(() => null);
+  if (!res?.ok) return kept;
+  let answer = null;
+  try {
+    answer = typeof res.text === "string" ? JSON.parse(res.text) : await res.json();
+  } catch {
+    return kept;
+  }
+  const next = { org: i.org, fetchedAt: i.now, statuses: cleanStatuses(answer?.budgets), told: kept?.told ?? {} };
+  await $.store.set(BUDGET_STORE_KEY, next).catch(() => {
+  });
+  return next;
+}
+async function budgetCheck($, i) {
+  const scopes = await scopesOf(i.repo, i.org, i.declared);
+  const budget = await syncBudgets($, i);
+  if (!budget) return { budget, scopes, notices: [] };
+  const due2 = noticesDue(budget, scopes, i.now, i.repo);
+  if (!due2.notices.length) return { budget, scopes, notices: [] };
+  const next = { ...budget, told: due2.told };
+  await $.store.set(BUDGET_STORE_KEY, next).catch(() => {
+  });
+  return { budget: next, scopes, notices: due2.notices };
+}
 export {
   ARGUMENT_HINT,
   BENCH_REASK,
@@ -1288,12 +1466,19 @@ export {
   SHOW_ME_YES,
   accountCodesFor,
   answerShowMe,
+  applyTeamAsks,
+  applyTeamRules,
   benchmarkDoneText,
+  budgetCheck,
   callServer,
   claimJob,
+  coachPrompt,
+  coaching,
+  fetchTeamRules,
   fromStored,
   gateText,
   helpText,
+  holdCommit,
   jobsText,
   licenseNotices,
   licenseServer,
@@ -1319,6 +1504,9 @@ export {
   startNotices,
   statusText,
   suggest,
+  syncBudgets,
+  syncTeamRules,
   teamSync,
+  toolNotes,
   unknownText
 };
